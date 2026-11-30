@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { getStorage } from "firebase-admin/storage";
 import { adminApp } from "@/lib/firebaseAdmin";
+import { optimizeImage } from "@/lib/imageOptimize";
 
 // ============================================================
 // File uploads (Firebase Cloud Storage via the Admin SDK).
@@ -15,7 +16,9 @@ import { adminApp } from "@/lib/firebaseAdmin";
 //                   so the bucket never needs public ACLs.
 //
 // Uploads are validated by size AND by magic bytes, never by the
-// client-declared MIME type alone.
+// client-declared MIME type alone. Public images are resized and
+// recompressed before they are stored (lib/imageOptimize.ts); private
+// documents are stored byte for byte.
 // Requires FIREBASE_STORAGE_BUCKET; without it uploads report "disabled"
 // instead of crashing the request.
 // ============================================================
@@ -100,9 +103,10 @@ export async function storeUpload(
 
   const folder = options.folder.replace(/[^\w\-/]/g, "").replace(/^\/+|\/+$/g, "");
   const path = `${options.visibility}/${folder}/${randomUUID()}.${EXTENSIONS[contentType]}`;
+  const stored = options.visibility === "public" ? await optimizeImage(bytes, contentType) : bytes;
   await bucket()
     .file(path)
-    .save(Buffer.from(bytes), {
+    .save(Buffer.from(stored), {
       contentType,
       resumable: false,
       metadata: { cacheControl: "private, max-age=0" },
@@ -114,7 +118,7 @@ export async function storeUpload(
       path,
       name: safeName(file.name),
       contentType,
-      size: file.size,
+      size: stored.byteLength,
       uploadedAt: Date.now(),
     },
   };
